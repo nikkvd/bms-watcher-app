@@ -565,27 +565,47 @@ export class WatchRepository {
     }));
   }
 
-  async getStats(): Promise<{
+  async getStats(subscriberKey?: string): Promise<{
     totalWatches: number;
     activeWatches: number;
     triggeredWatches: number;
     activeTargets: number;
     blockedTargets: number;
   }> {
-    const w = await this.adapter.queryOne(
-      `SELECT
-         COUNT(*) AS total,
-         SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
-         SUM(CASE WHEN status = 'triggered' THEN 1 ELSE 0 END) AS triggered
-       FROM watches`
-    );
+    const w = subscriberKey
+      ? await this.adapter.queryOne(
+          `SELECT
+             COUNT(*) AS total,
+             SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
+             SUM(CASE WHEN status = 'triggered' THEN 1 ELSE 0 END) AS triggered
+           FROM watches
+           WHERE subscriber_key = ?`,
+          [subscriberKey]
+        )
+      : await this.adapter.queryOne(
+          `SELECT
+             COUNT(*) AS total,
+             SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
+             SUM(CASE WHEN status = 'triggered' THEN 1 ELSE 0 END) AS triggered
+           FROM watches`
+        );
 
-    const t = await this.adapter.queryOne(
-      `SELECT
-         SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
-         SUM(CASE WHEN status = 'blocked' THEN 1 ELSE 0 END) AS blocked
-       FROM watch_targets`
-    );
+    const t = subscriberKey
+      ? await this.adapter.queryOne(
+          `SELECT
+             COUNT(DISTINCT CASE WHEN t.status = 'active' THEN t.id END) AS active,
+             COUNT(DISTINCT CASE WHEN t.status = 'blocked' THEN t.id END) AS blocked
+           FROM watch_targets t
+           JOIN watches w ON w.target_id = t.id
+           WHERE w.subscriber_key = ?`,
+          [subscriberKey]
+        )
+      : await this.adapter.queryOne(
+          `SELECT
+             SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
+             SUM(CASE WHEN status = 'blocked' THEN 1 ELSE 0 END) AS blocked
+           FROM watch_targets`
+        );
 
     return {
       totalWatches: Number(w?.total || 0),

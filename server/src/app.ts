@@ -63,6 +63,14 @@ export class HttpError extends Error {
   }
 }
 
+function requireSubscriberKey(req: Request): string {
+  const key = (req.header("x-subscriber-key") || "").trim();
+  if (key.length < 6 || key.length > 80) {
+    throw new HttpError(400, "Valid X-Subscriber-Key header is required");
+  }
+  return key;
+}
+
 export function createApp(
   repo: WatchRepository,
   worker?: WatcherWorker,
@@ -125,11 +133,11 @@ export function createApp(
 
   app.get("/api/watches", async (req, res, next) => {
     try {
+      const subscriberKey = requireSubscriberKey(req);
       const status = req.query.status as "active" | "paused" | "triggered" | "blocked" | undefined;
-      const subscriberKey = req.query.subscriberKey as string | undefined;
       const [watches, stats] = await Promise.all([
         repo.listWatches({ status, subscriberKey }),
-        repo.getStats()
+        repo.getStats(subscriberKey)
       ]);
       res.json({ watches, stats });
     } catch (err) {
@@ -139,11 +147,12 @@ export function createApp(
 
   app.post("/api/watches", async (req, res, next) => {
     try {
+      const subscriberKey = requireSubscriberKey(req);
       const parsed = createWatchSchema.safeParse(req.body);
       if (!parsed.success) {
         throw new HttpError(400, "Validation failed", parsed.error.flatten());
       }
-      const watch = await repo.createWatch(parsed.data);
+      const watch = await repo.createWatch({ ...parsed.data, subscriberKey });
       res.status(201).json({ watch });
     } catch (err) {
       next(err);
@@ -152,8 +161,9 @@ export function createApp(
 
   app.get("/api/watches/:id", async (req, res, next) => {
     try {
+      const subscriberKey = requireSubscriberKey(req);
       const watch = await repo.getWatchById(req.params.id);
-      if (!watch) {
+      if (!watch || watch.subscriberKey !== subscriberKey) {
         throw new HttpError(404, "Watch not found");
       }
       const [logs, deliveries] = await Promise.all([
@@ -168,14 +178,16 @@ export function createApp(
 
   app.patch("/api/watches/:id", async (req, res, next) => {
     try {
+      const subscriberKey = requireSubscriberKey(req);
+      const existing = await repo.getWatchById(req.params.id);
+      if (!existing || existing.subscriberKey !== subscriberKey) {
+        throw new HttpError(404, "Watch not found");
+      }
       const parsed = patchWatchSchema.safeParse(req.body);
       if (!parsed.success) {
         throw new HttpError(400, "Validation failed", parsed.error.flatten());
       }
       const watch = await repo.updateWatchStatus(req.params.id, parsed.data.status);
-      if (!watch) {
-        throw new HttpError(404, "Watch not found");
-      }
       res.json({ watch });
     } catch (err) {
       next(err);
@@ -184,10 +196,12 @@ export function createApp(
 
   app.delete("/api/watches/:id", async (req, res, next) => {
     try {
-      const deleted = await repo.deleteWatch(req.params.id);
-      if (!deleted) {
+      const subscriberKey = requireSubscriberKey(req);
+      const existing = await repo.getWatchById(req.params.id);
+      if (!existing || existing.subscriberKey !== subscriberKey) {
         throw new HttpError(404, "Watch not found");
       }
+      await repo.deleteWatch(req.params.id);
       res.status(204).send();
     } catch (err) {
       next(err);

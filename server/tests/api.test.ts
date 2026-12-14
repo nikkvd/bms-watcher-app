@@ -10,6 +10,8 @@ describe("REST API", () => {
   let checker: ConfigurableShowChecker;
   let server: http.Server;
   let baseUrl: string;
+  const userA = "user-alpha-123456";
+  const userB = "user-beta-654321";
 
   before(async () => {
     repo = new WatchRepository(":memory:");
@@ -51,10 +53,18 @@ describe("REST API", () => {
     assert.equal(body.ok, true);
   });
 
+  it("rejects watch requests without X-Subscriber-Key", async () => {
+    const res = await fetch(`${baseUrl}/api/watches`);
+    assert.equal(res.status, 400);
+  });
+
   it("rejects non-bookmyshow URLs with 400", async () => {
     const res = await fetch(`${baseUrl}/api/watches`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Subscriber-Key": userA
+      },
       body: JSON.stringify({
         movieName: "Test",
         targetUrl: "https://example.com/movies",
@@ -67,10 +77,13 @@ describe("REST API", () => {
     assert.equal(res.status, 400);
   });
 
-  it("creates, lists, pauses, and deletes a watch", async () => {
+  it("isolates watches between users and supports CRUD", async () => {
     const createRes = await fetch(`${baseUrl}/api/watches`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Subscriber-Key": userA
+      },
       body: JSON.stringify({
         movieName: "Interstellar",
         targetUrl: "https://in.bookmyshow.com/movies/interstellar/buytickets/ET001",
@@ -84,9 +97,43 @@ describe("REST API", () => {
     const created = (await createRes.json()) as { watch: { id: string; status: string } };
     assert.equal(created.watch.status, "active");
 
+    // User B cannot see, pause, or delete User A's watch
+    const listB = await fetch(`${baseUrl}/api/watches`, {
+      headers: { "X-Subscriber-Key": userB }
+    });
+    assert.equal(listB.status, 200);
+    const bodyB = (await listB.json()) as { watches: unknown[]; stats: { totalWatches: number } };
+    assert.equal(bodyB.watches.length, 0);
+    assert.equal(bodyB.stats.totalWatches, 0);
+
+    const getB = await fetch(`${baseUrl}/api/watches/${created.watch.id}`, {
+      headers: { "X-Subscriber-Key": userB }
+    });
+    assert.equal(getB.status, 404);
+
+    const patchB = await fetch(`${baseUrl}/api/watches/${created.watch.id}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Subscriber-Key": userB
+      },
+      body: JSON.stringify({ status: "paused" })
+    });
+    assert.equal(patchB.status, 404);
+
+    const delB = await fetch(`${baseUrl}/api/watches/${created.watch.id}`, {
+      method: "DELETE",
+      headers: { "X-Subscriber-Key": userB }
+    });
+    assert.equal(delB.status, 404);
+
+    // User A can pause and delete their own watch
     const pauseRes = await fetch(`${baseUrl}/api/watches/${created.watch.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Subscriber-Key": userA
+      },
       body: JSON.stringify({ status: "paused" })
     });
     assert.equal(pauseRes.status, 200);
@@ -94,11 +141,14 @@ describe("REST API", () => {
     assert.equal(paused.watch.status, "paused");
 
     const delRes = await fetch(`${baseUrl}/api/watches/${created.watch.id}`, {
-      method: "DELETE"
+      method: "DELETE",
+      headers: { "X-Subscriber-Key": userA }
     });
     assert.equal(delRes.status, 204);
 
-    const getRes = await fetch(`${baseUrl}/api/watches/${created.watch.id}`);
+    const getRes = await fetch(`${baseUrl}/api/watches/${created.watch.id}`, {
+      headers: { "X-Subscriber-Key": userA }
+    });
     assert.equal(getRes.status, 404);
   });
 });

@@ -55,6 +55,22 @@ interface HealthInfo {
 }
 
 const INTERVAL_PRESETS = [20, 30, 60, 120];
+const SUBSCRIBER_STORAGE_KEY = "bms_watcher_subscriber_key";
+
+function getOrCreateSubscriberKey(): string {
+  try {
+    const existing = window.localStorage.getItem(SUBSCRIBER_STORAGE_KEY);
+    if (existing && existing.length >= 6) return existing;
+    const generated =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `usr_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
+    window.localStorage.setItem(SUBSCRIBER_STORAGE_KEY, generated);
+    return generated;
+  } catch {
+    return `usr_${Math.random().toString(36).slice(2)}`;
+  }
+}
 
 function parseBmsUrlHint(raw: string): { movieName?: string; dateQuery?: string } {
   try {
@@ -243,6 +259,7 @@ function ChannelSetupGuide({ channel }: { channel: Channel }) {
 }
 
 export function App() {
+  const [subscriberKey] = useState<string>(() => getOrCreateSubscriberKey());
   const [watches, setWatches] = useState<WatchItem[]>([]);
   const [stats, setStats] = useState<Stats>({
     totalWatches: 0,
@@ -285,7 +302,7 @@ export function App() {
     if (manual) setRefreshing(true);
     try {
       const [watchRes, healthRes] = await Promise.all([
-        fetch("/api/watches"),
+        fetch("/api/watches", { headers: { "X-Subscriber-Key": subscriberKey } }),
         fetch("/api/health")
       ]);
       if (watchRes.ok) {
@@ -357,7 +374,9 @@ export function App() {
     }
     setExpandedId(watchId);
     try {
-      const res = await fetch(`/api/watches/${watchId}`);
+      const res = await fetch(`/api/watches/${watchId}`, {
+        headers: { "X-Subscriber-Key": subscriberKey }
+      });
       if (res.ok) {
         const data = await res.json();
         setDetailsByWatch((prev) => ({
@@ -416,7 +435,10 @@ export function App() {
     try {
       const res = await fetch("/api/watches", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Subscriber-Key": subscriberKey
+        },
         body: JSON.stringify({
           movieName,
           targetUrl,
@@ -450,14 +472,20 @@ export function App() {
     const nextStatus = w.status === "active" ? "paused" : "active";
     await fetch(`/api/watches/${w.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Subscriber-Key": subscriberKey
+      },
       body: JSON.stringify({ status: nextStatus })
     });
     await refresh();
   }
 
   async function deleteWatch(id: string) {
-    await fetch(`/api/watches/${id}`, { method: "DELETE" });
+    await fetch(`/api/watches/${id}`, {
+      method: "DELETE",
+      headers: { "X-Subscriber-Key": subscriberKey }
+    });
     if (expandedId === id) setExpandedId(null);
     await refresh();
   }
