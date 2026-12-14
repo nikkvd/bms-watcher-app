@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { after, before, describe, it } from "node:test";
 import { createApp } from "../src/app.js";
+import { config } from "../src/config.js";
 import { WatchRepository } from "../src/db/database.js";
 import { ConfigurableShowChecker } from "../src/scraper/configurableChecker.js";
 
@@ -14,6 +15,11 @@ describe("REST API", () => {
   const userB = "user-beta-654321";
 
   before(async () => {
+    config.minCheckIntervalSec = 120;
+    config.maxActiveWatchesPerUser = 1;
+    config.nodeEnv = "test";
+    config.adminApiKey = "";
+
     repo = new WatchRepository(":memory:");
     await repo.init();
     checker = new ConfigurableShowChecker("http");
@@ -77,7 +83,43 @@ describe("REST API", () => {
     assert.equal(res.status, 400);
   });
 
-  it("isolates watches between users and supports CRUD", async () => {
+  it("rejects intervals below 120s and SSRF webhook URLs", async () => {
+    const lowInterval = await fetch(`${baseUrl}/api/watches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Subscriber-Key": userA
+      },
+      body: JSON.stringify({
+        movieName: "Test",
+        targetUrl: "https://in.bookmyshow.com/movies/test/buytickets/ET001",
+        theatreQuery: "PVR",
+        channel: "ntfy",
+        destination: "my-topic-123",
+        intervalSec: 30
+      })
+    });
+    assert.equal(lowInterval.status, 400);
+
+    const ssrfRes = await fetch(`${baseUrl}/api/watches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Subscriber-Key": userA
+      },
+      body: JSON.stringify({
+        movieName: "Test",
+        targetUrl: "https://in.bookmyshow.com/movies/test/buytickets/ET001",
+        theatreQuery: "PVR",
+        channel: "webhook",
+        destination: "http://127.0.0.1:8080/hook",
+        intervalSec: 120
+      })
+    });
+    assert.equal(ssrfRes.status, 400);
+  });
+
+  it("isolates watches between users, enforces 1 active watch limit, and supports CRUD", async () => {
     const createRes = await fetch(`${baseUrl}/api/watches`, {
       method: "POST",
       headers: {
@@ -90,12 +132,31 @@ describe("REST API", () => {
         theatreQuery: "PVR: Forum",
         channel: "ntfy",
         destination: "test-topic-123",
-        intervalSec: 30
+        intervalSec: 120
       })
     });
     assert.equal(createRes.status, 201);
+    assert.ok(createRes.headers.get("ratelimit"));
     const created = (await createRes.json()) as { watch: { id: string; status: string } };
     assert.equal(created.watch.status, "active");
+
+    // Second active watch for User A is blocked (Free plan limit: 1 active watch)
+    const secondRes = await fetch(`${baseUrl}/api/watches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Subscriber-Key": userA
+      },
+      body: JSON.stringify({
+        movieName: "Dune",
+        targetUrl: "https://in.bookmyshow.com/movies/dune/buytickets/ET002",
+        theatreQuery: "INOX",
+        channel: "ntfy",
+        destination: "test-topic-123",
+        intervalSec: 120
+      })
+    });
+    assert.equal(secondRes.status, 403);
 
     // User B cannot see, pause, or delete User A's watch
     const listB = await fetch(`${baseUrl}/api/watches`, {

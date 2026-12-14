@@ -283,7 +283,7 @@ export function App() {
   const [showtimeQuery, setShowtimeQuery] = useState("");
   const [channel, setChannel] = useState<Channel>("ntfy");
   const [destination, setDestination] = useState("");
-  const [intervalSec, setIntervalSec] = useState(30);
+  const [intervalSec, setIntervalSec] = useState(120);
   const [autoDetectedHint, setAutoDetectedHint] = useState(false);
 
   const [filter, setFilter] = useState<"all" | WatchStatus>("all");
@@ -470,7 +470,7 @@ export function App() {
 
   async function toggleStatus(w: WatchItem) {
     const nextStatus = w.status === "active" ? "paused" : "active";
-    await fetch(`/api/watches/${w.id}`, {
+    const res = await fetch(`/api/watches/${w.id}`, {
       method: "PATCH",
       headers: {
         "Content-Type": "application/json",
@@ -478,6 +478,10 @@ export function App() {
       },
       body: JSON.stringify({ status: nextStatus })
     });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setFeedback({ ok: false, text: data.error || "Could not update watch status" });
+    }
     await refresh();
   }
 
@@ -656,25 +660,35 @@ export function App() {
               </div>
 
               <div className="field">
-                <span className="field-label">Check interval</span>
+                <label className="field-label">
+                  <span>Check interval</span>
+                  <span className="field-hint">Free plan: 120s</span>
+                </label>
                 <div className="preset-row">
-                  {INTERVAL_PRESETS.map((sec) => (
-                    <button
-                      key={sec}
-                      type="button"
-                      className={`preset-btn ${intervalSec === sec ? "active" : ""}`}
-                      onClick={() => setIntervalSec(sec)}
-                    >
-                      {sec}s
-                    </button>
-                  ))}
+                  {INTERVAL_PRESETS.map((sec) => {
+                    const isAllowed = sec >= 120;
+                    return (
+                      <button
+                        key={sec}
+                        type="button"
+                        disabled={!isAllowed}
+                        title={isAllowed ? "Available on Free plan" : "Locked on Free plan"}
+                        className={`preset-btn ${intervalSec === sec ? "active" : ""}`}
+                        onClick={() => setIntervalSec(sec)}
+                      >
+                        {sec}s
+                      </button>
+                    );
+                  })}
                   <input
                     id="intervalSec"
                     type="number"
+                    disabled
+                    title="Custom intervals are disabled on the Free plan"
                     aria-label="Custom interval in seconds"
                     className="mono-input"
-                    style={{ width: "86px", height: "28px", fontSize: "12px" }}
-                    min={20}
+                    style={{ width: "86px", height: "28px", fontSize: "12px", opacity: 0.45 }}
+                    min={120}
                     max={3600}
                     value={intervalSec}
                     onChange={(e) => setIntervalSec(Number(e.target.value))}
@@ -751,8 +765,23 @@ export function App() {
                 </div>
               )}
 
-              <button type="submit" className="btn btn-primary" disabled={submitting}>
-                {submitting ? "Creating watch..." : "Start monitoring"}
+              <div className="plan-note">
+                <span>
+                  <strong>Free plan:</strong> 1 active movie watch at a time • 120s checks
+                </span>
+                <span className="mono">{stats.activeWatches}/1 used</span>
+              </div>
+
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={submitting || stats.activeWatches >= 1}
+              >
+                {submitting
+                  ? "Creating watch..."
+                  : stats.activeWatches >= 1
+                    ? "Active limit reached (1/1)"
+                    : "Start monitoring"}
               </button>
             </form>
           </section>

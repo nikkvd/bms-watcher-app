@@ -418,15 +418,38 @@ input:focus {
   transition: all 0.15s ease;
 }
 
-.preset-btn:hover {
+.preset-btn:hover:not(:disabled) {
   border-color: var(--border-strong);
   color: var(--text-primary);
+}
+
+.preset-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 .preset-btn.active {
   background: var(--red-soft);
   border-color: var(--border-red);
   color: var(--red-400);
+}
+
+.plan-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--red-tint);
+  border: 1px solid var(--border-red);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.plan-note strong {
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
 /* Segmented Channel Picker */

@@ -338,6 +338,14 @@ export class WatchRepository {
     return rows.map((r) => this.mapWatchWithTarget(r));
   }
 
+  async countActiveWatchesForSubscriber(subscriberKey: string): Promise<number> {
+    const row = await this.adapter.queryOne(
+      "SELECT COUNT(*) AS cnt FROM watches WHERE subscriber_key = ? AND status = 'active'",
+      [subscriberKey]
+    );
+    return Number(row?.cnt || 0);
+  }
+
   async getWatchById(id: string): Promise<WatchWithTarget | null> {
     const row = await this.adapter.queryOne(
       `SELECT w.*, t.status AS target_status, t.last_checked_at, t.last_summary
