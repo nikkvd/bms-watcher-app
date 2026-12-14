@@ -1,122 +1,56 @@
 # BMS Show Watcher
 
-A production-grade, deduplicated **BookMyShow** showtime monitoring platform with multi-channel instant alerts (**ntfy**, **Telegram**, **Webhooks**), built with **TypeScript, Node.js, Express, SQLite / Turso (libSQL), Playwright, Cheerio, and React**.
-
-## Features
-
-- **Deduplicated Polling (`watch_targets`):** Multiple subscribers watching the same BookMyShow URL and date share one target. The worker checks the page once per interval and fans out alerts to every matching subscriber concurrently.
-- **Configurable Checker Engines:**
-  - `http` — Lightweight `fetch` + Cheerio HTML parser (optimized for 512 MB free cloud tiers like Render, with optional `SCRAPER_API_KEY` / `ZENROWS_API_KEY` support).
-  - `playwright` — Full headless Chromium browser with asset blocking (`image`, `font`, `media` aborted) and optional rotating `PROXY_URLS`.
-  - `auto` — Tries `http` first and automatically falls back to `playwright` if blocked or empty.
-  - Switchable via `.env` (`CHECKER_MODE`) or live in the UI top bar (`PATCH /api/config/checker`).
-- **Dual Database Support:** Automatically uses **Turso (`@libsql/client`)** when `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` are set, or falls back to local **SQLite (WAL)** (`node:sqlite`).
-- **Multi-Channel Notifications with Retries:**
-  - **ntfy** (`ntfy.sh` or custom URL, with ISO-8859-1 header sanitization)
-  - **Telegram Bot** (`TELEGRAM_BOT_TOKEN` + user Chat ID)
-  - **Webhooks** (Discord, Slack, Zapier, Make, or custom JSON endpoints with optional HMAC-SHA256 `X-BMS-Signature`)
-  - 3-attempt exponential backoff retries and delivery audit logging (`notification_deliveries`).
-- **Circuit Breaker & Backoff:** Detects Cloudflare/CAPTCHA challenges, applies exponential backoff, and pauses targets after `MAX_CONSECUTIVE_BLOCKS`.
-- **Interactive Dashboard:** Responsive black & crimson React UI with smart BookMyShow URL auto-fill, interval presets, inline customer setup guides for each channel, filter/search, cloning, and expandable check & delivery logs.
+**BMS Show Watcher** is a 24/7 BookMyShow showtime monitoring platform that watches for newly opened movie bookings at specific theatres and dates, then delivers instant push alerts to your phone or team channels the moment tickets go live.
 
 ---
 
-## Tech Stack
+## What It Is
 
-- **Backend:** Node.js 22+/24, TypeScript, Express, Zod, Pino, Helmet, `express-rate-limit`
-- **Database:** SQLite (`node:sqlite` WAL) / Turso (`@libsql/client`)
-- **Scrapers:** Cheerio (`http` mode) & Playwright Chromium (`playwright` mode)
-- **Frontend:** React 19, Vite, TypeScript
+BMS Show Watcher replaces manual page-refreshing and fragile single-user browser extensions with a centralized, always-on monitoring service.
 
----
+Users paste a BookMyShow showtimes link, choose their target theatre, optional date/time/format filter (such as `IMAX` or `07:30 PM`), and select how they want to be notified:
+- **ntfy** (free iOS & Android push notifications)
+- **Telegram** (instant bot message)
+- **Webhooks** (Discord, Slack, Zapier, Make, or custom endpoints)
 
-## Quick Start (Local)
-
-```bash
-git clone https://github.com/nikkvd/bms-watcher-app.git
-cd bms-watcher-app
-cp .env.example .env
-npm install
-```
-
-- **Option A — Lightweight HTTP mode (`CHECKER_MODE=http`):**
-  ```bash
-  npm run dev
-  ```
-- **Option B — Full Browser mode (`CHECKER_MODE=playwright`):**
-  ```bash
-  npx playwright install chromium
-  npm run dev
-  ```
-
-- **Frontend UI:** `http://localhost:5173`
-- **API Health:** `http://localhost:3000/api/health`
-
-### Production Build & Start
-```bash
-npm run build
-npm start
-```
+Once tickets open, the system sends an alert with the exact theatre name, available showtimes, and a direct booking link—then automatically marks the watch as triggered so nobody gets spammed.
 
 ---
 
-## Environment Variables
+## Why It Exists
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `PORT` | `3000` | HTTP server port |
-| `NODE_ENV` | `development` | `development` or `production` |
-| `CORS_ORIGIN` | `*` | Allowed CORS origin |
-| `DATABASE_PATH` | `./data/bms-watcher.db` | Local SQLite file path (used when Turso is unset) |
-| `TURSO_DATABASE_URL` | — | Optional Turso `libsql://` URL |
-| `TURSO_AUTH_TOKEN` | — | Optional Turso auth token |
-| `CHECKER_MODE` | `http` | `http`, `playwright`, `auto`, or `mock` |
-| `WORKER_ENABLED` | `true` | Enable background polling worker |
-| `WORKER_CONCURRENCY` | `3` | Max concurrent target checks per tick |
-| `MIN_CHECK_INTERVAL_SEC` | `20` | Minimum allowed watch interval in seconds |
-| `MAX_CONSECUTIVE_BLOCKS` | `3` | Circuit-breaker threshold for anti-bot blocks |
-| `TELEGRAM_BOT_TOKEN` | — | Telegram bot token from `@BotFather` |
-| `WEBHOOK_SIGNING_SECRET` | — | Optional HMAC-SHA256 secret for webhook payloads |
-| `SCRAPER_API_KEY` | — | Optional ScraperAPI key for `http` mode |
-| `ZENROWS_API_KEY` | — | Optional ZenRows key for `http` mode |
-| `PROXY_URLS` | — | Comma-separated proxy URLs for `playwright` mode |
+Getting good seats (like center IMAX rows or opening-day shows) on BookMyShow is a timing problem:
+- **Showtimes drop unpredictably:** Theatres open bookings days or hours apart without any built-in "notify me when this theatre opens" feature.
+- **Browser extensions don't work when your PC is off:** Client-side extensions stop running as soon as your laptop sleeps or Chrome closes.
+- **Naive polling doesn't scale:** If 200 people all watch the same movie and date independently, they send 200x the traffic to BookMyShow.
+
+BMS Show Watcher solves this with **deduplicated target polling**: if 200 subscribers watch the same movie URL and date, the backend checks BookMyShow **once** per interval and fans out notifications to every matching subscriber simultaneously.
 
 ---
 
-## Deployment
+## Who It Is For
 
-### Render (Free Tier) + Turso
-1. Create a free database on [app.turso.tech](https://app.turso.tech) and generate a Read & Write token.
-2. On [dashboard.render.com](https://dashboard.render.com), click **New + → Blueprint** and connect this repository (`render.yaml` is included).
-3. Add `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `TELEGRAM_BOT_TOKEN` in Render's **Environment** tab.
-4. Keep the free Render service awake 24/7 by pinging `/api/health` every 5 minutes using [uptimerobot.com](https://uptimerobot.com).
-
-### Docker Compose (VPS / Self-Hosted)
-```bash
-cp .env.example .env
-docker compose up --build -d
-```
+- **Moviegoers & Fans:** Anyone waiting for First-Day-First-Show (FDFS), IMAX, Dolby, or specific multiplexes to open bookings without staring at their phone or refreshing a browser tab all day.
+- **Friend Groups & Communities:** Groups coordinating bookings together via Discord, Slack, or Telegram who want an instant ping the second seats drop.
+- **Builders & Operators:** Developers or indie founders looking to run a reliable, multi-user ticket-alert service with audit logs, anti-bot circuit breaking, and flexible cloud or self-hosted deployment.
 
 ---
 
-## API Endpoints
+## How It Works
 
-- `GET /api/health` — Liveness, database dialect, worker status, and aggregate stats
-- `GET /api/config` — Active checker mode and runtime configuration
-- `PATCH /api/config/checker` — Switch checker mode (`http`, `playwright`, `auto`, `mock`)
-- `GET /api/watches` — List watches (supports `status` and `subscriberKey` filters)
-- `POST /api/watches` — Create a new watch
-- `GET /api/watches/:id` — Get watch details, recent check logs, and delivery records
-- `PATCH /api/watches/:id` — Pause or resume a watch
-- `DELETE /api/watches/:id` — Delete a watch
-- `POST /api/notifications/test` — Send a test notification to `ntfy`, `telegram`, or `webhook`
+1. **Create a Watch:** A user submits a BookMyShow `/buytickets/` URL, theatre name, optional date/showtime filter, check interval, and alert destination (`ntfy`, `Telegram`, or `Webhook`).
+2. **Target Deduplication:** The backend groups watches sharing the same `(targetUrl, dateQuery)` into a single `watch_targets` record.
+3. **Configurable Checking:** A background worker pool polls due targets using your chosen engine:
+   - **`http` (Lightweight):** Fast `fetch` + Cheerio HTML parsing designed for free 512 MB cloud tiers.
+   - **`playwright` (Full Browser):** Headless Chromium with asset blocking and optional proxy rotation.
+   - **`auto` (Hybrid):** Tries lightweight `http` first and falls back to `playwright` if needed.
+4. **Anti-Bot Protection:** If Cloudflare or a CAPTCHA appears, the target backs off exponentially and trips a circuit breaker after consecutive blocks.
+5. **Instant Fan-Out:** When a theatre's showtimes appear, all matching subscribers are notified concurrently with automatic retries, and every check and delivery is recorded for inspection in the UI.
 
 ---
 
-## Testing & Verification
+## Documentation
 
-```bash
-npm run typecheck
-npm run build
-npm test
-```
+For local installation, environment variables, deployment guides (Render Free + Turso, Docker Compose), and the full REST API reference, see:
+
+- **[Setup, Operations & API Reference](docs/SETUP_AND_API.md)**
