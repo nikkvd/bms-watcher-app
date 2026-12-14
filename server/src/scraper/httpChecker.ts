@@ -189,7 +189,9 @@ export class HttpShowChecker implements ShowChecker {
     }
 
     if (!res.ok) {
-      throw new Error(`HTTP ${res.status} ${res.statusText}`);
+      const errBody = await res.text().catch(() => "");
+      const detail = errBody ? ` - ${errBody.slice(0, 180)}` : "";
+      throw new Error(`HTTP ${res.status} ${res.statusText}${detail}`);
     }
 
     const html = await res.text();
