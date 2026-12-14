@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: bms-watcher
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CHECKER_MODE
+        value: http
+      - key: CORS_ORIGIN
+        value: "*"
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: SCRAPER_API_KEY
+        sync: false
+      - key: ZENROWS_API_KEY
+        sync: false
+      - key: WEBHOOK_SIGNING_SECRET
+        sync: false
