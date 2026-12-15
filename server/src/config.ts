@@ -22,6 +22,7 @@ export const config = {
   workerPollMs: Math.max(1000, Number(process.env.WORKER_POLL_MS || 3000)),
   minCheckIntervalSec: Math.max(15, Number(process.env.MIN_CHECK_INTERVAL_SEC || 120)),
   maxActiveWatchesPerUser: Math.max(1, Number(process.env.MAX_ACTIVE_WATCHES_PER_USER || 1)),
+  maxEarlyAccessUsers: Math.max(1, Number(process.env.MAX_EARLY_ACCESS_USERS || 10)),
   adminApiKey: (process.env.ADMIN_API_KEY || "").trim(),
   maxConsecutiveBlocks: Math.max(1, Number(process.env.MAX_CONSECUTIVE_BLOCKS || 3)),
   checkerMode: (process.env.CHECKER_MODE || "http") as "http" | "playwright" | "auto" | "mock",

@@ -222,7 +222,10 @@ export function createApp(
   app.get("/api/health", async (_req, res, next) => {
     try {
       const dbOk = await repo.ping();
-      const stats = await repo.getStats();
+      const [stats, earlyAccess] = await Promise.all([
+        repo.getStats(),
+        repo.getEarlyAccessStatus(config.maxEarlyAccessUsers)
+      ]);
       res.status(dbOk ? 200 : 503).json({
         ok: dbOk,
         dbDialect: repo.dialect,
@@ -230,8 +233,10 @@ export function createApp(
         checkerMode: checker?.getMode() ?? config.checkerMode,
         limits: {
           maxActiveWatches: config.maxActiveWatchesPerUser,
-          minIntervalSec: config.minCheckIntervalSec
+          minIntervalSec: config.minCheckIntervalSec,
+          maxEarlyAccessUsers: config.maxEarlyAccessUsers
         },
+        earlyAccess,
         stats,
         timestamp: new Date().toISOString()
       });
@@ -275,11 +280,12 @@ export function createApp(
     try {
       const subscriberKey = requireSubscriberKey(req);
       const status = req.query.status as "active" | "paused" | "triggered" | "blocked" | undefined;
-      const [watches, stats] = await Promise.all([
+      const [watches, stats, earlyAccess] = await Promise.all([
         repo.listWatches({ status, subscriberKey }),
-        repo.getStats(subscriberKey)
+        repo.getStats(subscriberKey),
+        repo.getEarlyAccessStatus(config.maxEarlyAccessUsers, subscriberKey)
       ]);
-      res.json({ watches, stats });
+      res.json({ watches, stats, earlyAccess });
     } catch (err) {
       next(err);
     }
@@ -292,6 +298,14 @@ export function createApp(
       if (!parsed.success) {
         const firstIssue = parsed.error.issues[0]?.message || "Validation failed";
         throw new HttpError(400, firstIssue, parsed.error.flatten());
+      }
+
+      const spot = await repo.claimEarlyAccessSpot(subscriberKey, config.maxEarlyAccessUsers);
+      if (!spot.allowed) {
+        throw new HttpError(
+          403,
+          `Early access is currently full (${spot.currentUsers}/${spot.maxUsers} users). Please check back soon.`
+        );
       }
 
       const activeCount = await repo.countActiveWatchesForSubscriber(subscriberKey);

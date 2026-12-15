@@ -175,6 +175,11 @@ export class WatchRepository {
 
   private async migrate(): Promise<void> {
     await this.adapter.exec(`
+      CREATE TABLE IF NOT EXISTS subscribers (
+        subscriber_key TEXT PRIMARY KEY,
+        created_at INTEGER NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS watch_targets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         target_key TEXT NOT NULL UNIQUE,
@@ -344,6 +349,59 @@ export class WatchRepository {
       [subscriberKey]
     );
     return Number(row?.cnt || 0);
+  }
+
+  async claimEarlyAccessSpot(
+    subscriberKey: string,
+    maxUsers: number
+  ): Promise<{ allowed: boolean; currentUsers: number; maxUsers: number }> {
+    const existing = await this.adapter.queryOne(
+      "SELECT subscriber_key FROM subscribers WHERE subscriber_key = ?",
+      [subscriberKey]
+    );
+    const countRow = await this.adapter.queryOne("SELECT COUNT(*) AS cnt FROM subscribers");
+    const currentUsers = Number(countRow?.cnt || 0);
+
+    if (existing) {
+      return { allowed: true, currentUsers, maxUsers };
+    }
+
+    if (currentUsers >= maxUsers) {
+      return { allowed: false, currentUsers, maxUsers };
+    }
+
+    await this.adapter.run(
+      "INSERT OR IGNORE INTO subscribers (subscriber_key, created_at) VALUES (?, ?)",
+      [subscriberKey, Date.now()]
+    );
+    const afterRow = await this.adapter.queryOne("SELECT COUNT(*) AS cnt FROM subscribers");
+    return {
+      allowed: true,
+      currentUsers: Number(afterRow?.cnt || currentUsers + 1),
+      maxUsers
+    };
+  }
+
+  async getEarlyAccessStatus(
+    maxUsers: number,
+    subscriberKey?: string
+  ): Promise<{ currentUsers: number; maxUsers: number; isFull: boolean; hasSpot: boolean }> {
+    const countRow = await this.adapter.queryOne("SELECT COUNT(*) AS cnt FROM subscribers");
+    const currentUsers = Number(countRow?.cnt || 0);
+    let hasSpot = false;
+    if (subscriberKey) {
+      const existing = await this.adapter.queryOne(
+        "SELECT subscriber_key FROM subscribers WHERE subscriber_key = ?",
+        [subscriberKey]
+      );
+      hasSpot = Boolean(existing);
+    }
+    return {
+      currentUsers,
+      maxUsers,
+      isFull: currentUsers >= maxUsers,
+      hasSpot
+    };
   }
 
   async getWatchById(id: string): Promise<WatchWithTarget | null> {

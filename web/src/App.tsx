@@ -54,7 +54,28 @@ interface HealthInfo {
   dbDialect: string;
 }
 
-const INTERVAL_PRESETS = [20, 30, 60, 120];
+interface EarlyAccessInfo {
+  currentUsers: number;
+  maxUsers: number;
+  isFull: boolean;
+  hasSpot: boolean;
+}
+
+const INTERVAL_PRESETS = [
+  { sec: 20, label: "20s" },
+  { sec: 30, label: "30s" },
+  { sec: 60, label: "60s" },
+  { sec: 120, label: "2m" },
+  { sec: 900, label: "15m" },
+  { sec: 1800, label: "30m" },
+  { sec: 3600, label: "1h" }
+] as const;
+
+function formatInterval(sec: number): string {
+  if (sec === 3600) return "1h";
+  if (sec >= 60 && sec % 60 === 0) return `${sec / 60}m`;
+  return `${sec}s`;
+}
 const SUBSCRIBER_STORAGE_KEY = "bms_watcher_subscriber_key";
 
 function getOrCreateSubscriberKey(): string {
@@ -274,6 +295,12 @@ export function App() {
     checkerMode: "http",
     dbDialect: "sqlite"
   });
+  const [earlyAccess, setEarlyAccess] = useState<EarlyAccessInfo>({
+    currentUsers: 0,
+    maxUsers: 10,
+    isFull: false,
+    hasSpot: false
+  });
   const [switchingMode, setSwitchingMode] = useState(false);
 
   const [movieName, setMovieName] = useState("");
@@ -309,6 +336,7 @@ export function App() {
         const data = await watchRes.json();
         setWatches(data.watches || []);
         if (data.stats) setStats(data.stats);
+        if (data.earlyAccess) setEarlyAccess(data.earlyAccess);
       }
       if (healthRes.ok) {
         const h = await healthRes.json();
@@ -662,10 +690,10 @@ export function App() {
               <div className="field">
                 <label className="field-label">
                   <span>Check interval</span>
-                  <span className="field-hint">Free plan: 120s</span>
+                  <span className="field-hint">Free plan: 2m, 15m, 30m, 1h</span>
                 </label>
                 <div className="preset-row">
-                  {INTERVAL_PRESETS.map((sec) => {
+                  {INTERVAL_PRESETS.map(({ sec, label }) => {
                     const isAllowed = sec >= 120;
                     return (
                       <button
@@ -676,7 +704,7 @@ export function App() {
                         className={`preset-btn ${intervalSec === sec ? "active" : ""}`}
                         onClick={() => setIntervalSec(sec)}
                       >
-                        {sec}s
+                        {label}
                       </button>
                     );
                   })}
@@ -767,7 +795,8 @@ export function App() {
 
               <div className="plan-note">
                 <span>
-                  <strong>Free plan:</strong> 1 active movie watch at a time • 120s checks
+                  <strong>Early access ({earlyAccess.currentUsers}/{earlyAccess.maxUsers} users):</strong>{" "}
+                  1 active watch • 2m–1h checks
                 </span>
                 <span className="mono">{stats.activeWatches}/1 used</span>
               </div>
@@ -775,13 +804,19 @@ export function App() {
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={submitting || stats.activeWatches >= 1}
+                disabled={
+                  submitting ||
+                  stats.activeWatches >= 1 ||
+                  (earlyAccess.isFull && !earlyAccess.hasSpot)
+                }
               >
                 {submitting
                   ? "Creating watch..."
-                  : stats.activeWatches >= 1
-                    ? "Active limit reached (1/1)"
-                    : "Start monitoring"}
+                  : earlyAccess.isFull && !earlyAccess.hasSpot
+                    ? `Early access full (${earlyAccess.currentUsers}/${earlyAccess.maxUsers})`
+                    : stats.activeWatches >= 1
+                      ? "Active limit reached (1/1)"
+                      : "Start monitoring"}
               </button>
             </form>
           </section>
@@ -867,7 +902,7 @@ export function App() {
                         <span className="tag">
                           {w.channel}: {w.destination}
                         </span>
-                        <span className="tag">every {w.intervalSec}s</span>
+                        <span className="tag">every {formatInterval(w.intervalSec)}</span>
                         {w.dateQuery && <span className="tag">date: {w.dateQuery}</span>}
                         {w.showtimeQuery && <span className="tag">filter: {w.showtimeQuery}</span>}
                       </div>

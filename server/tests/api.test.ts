@@ -17,6 +17,7 @@ describe("REST API", () => {
   before(async () => {
     config.minCheckIntervalSec = 120;
     config.maxActiveWatchesPerUser = 1;
+    config.maxEarlyAccessUsers = 2;
     config.nodeEnv = "test";
     config.adminApiKey = "";
 
@@ -211,5 +212,61 @@ describe("REST API", () => {
       headers: { "X-Subscriber-Key": userA }
     });
     assert.equal(getRes.status, 404);
+  });
+
+  it("enforces early access user cap while allowing 15m/30m/1h intervals for existing users", async () => {
+    // User A already holds spot 1; create with 15m (900s)
+    const resA = await fetch(`${baseUrl}/api/watches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Subscriber-Key": userA
+      },
+      body: JSON.stringify({
+        movieName: "Dune 2",
+        targetUrl: "https://in.bookmyshow.com/movies/dune-2/buytickets/ET003",
+        theatreQuery: "PVR",
+        channel: "ntfy",
+        destination: "topic-user-a-1",
+        intervalSec: 900
+      })
+    });
+    assert.equal(resA.status, 201);
+
+    // User B takes spot 2 with 1h (3600s)
+    const resB = await fetch(`${baseUrl}/api/watches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Subscriber-Key": userB
+      },
+      body: JSON.stringify({
+        movieName: "Dune 2",
+        targetUrl: "https://in.bookmyshow.com/movies/dune-2/buytickets/ET003",
+        theatreQuery: "INOX",
+        channel: "ntfy",
+        destination: "topic-user-b-1",
+        intervalSec: 3600
+      })
+    });
+    assert.equal(resB.status, 201);
+
+    // User C is blocked (cap = 2 reached)
+    const resC = await fetch(`${baseUrl}/api/watches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Subscriber-Key": "user-gamma-999999"
+      },
+      body: JSON.stringify({
+        movieName: "Dune 2",
+        targetUrl: "https://in.bookmyshow.com/movies/dune-2/buytickets/ET003",
+        theatreQuery: "Cinepolis",
+        channel: "ntfy",
+        destination: "topic-user-c-1",
+        intervalSec: 1800
+      })
+    });
+    assert.equal(resC.status, 403);
   });
 });
