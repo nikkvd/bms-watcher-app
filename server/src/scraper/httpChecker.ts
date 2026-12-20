@@ -5,6 +5,11 @@ import type { ShowChecker } from "./checker.js";
 
 const TIME_RE = /\b(?:0?[1-9]|1[0-2]):[0-5]\d\s*(?:AM|PM)\b/gi;
 
+function extractDateCode(value: string): string | null {
+  const m = value.match(/\b(20\d{6})\b/);
+  return m ? m[1] : null;
+}
+
 function formatDateTokens(dq: string): string[] {
   const tokens = [dq];
   if (/^\d{8}$/.test(dq)) {
@@ -37,7 +42,8 @@ export function parseBookMyShowHtml(
   html: string,
   targetUrl: string,
   dateQuery: string,
-  durationMs = 0
+  durationMs = 0,
+  finalUrl?: string
 ): PageCheckResult {
   const $ = cheerio.load(html.replace(/>\s*</g, ">\n<"));
   const title = $("title").text().toLowerCase();
@@ -65,27 +71,42 @@ export function parseBookMyShowHtml(
 
   let dateMatched = true;
   const dq = (dateQuery || "").trim().toLowerCase();
-  if (dq) {
-    const tokens = formatDateTokens(dq);
-    const canonical = ($('link[rel="canonical"]').attr("href") || "").toLowerCase();
-    dateMatched = Boolean(canonical && tokens.some((tok) => canonical.includes(tok)));
+  const expectedDateCode = extractDateCode(dq) || extractDateCode(targetUrl);
+  let fallbackDateFound: string | null = null;
 
-    if (!dateMatched) {
-      $('[aria-selected="true"], [class*="selected"], [class*="active"], [class*="date"]').each(
-        (_i, el) => {
-          const t = $(el).text().replace(/\s+/g, " ").trim().toLowerCase();
-          if (t && t.length < 40 && tokens.some((tok) => t.includes(tok))) {
-            dateMatched = true;
-            return false;
-          }
-          return undefined;
-        }
-      );
+  if (expectedDateCode) {
+    if (finalUrl) {
+      const finalCode = extractDateCode(finalUrl);
+      if (finalCode && finalCode !== expectedDateCode) {
+        dateMatched = false;
+        fallbackDateFound = finalCode;
+      }
     }
-    if (!dateMatched) {
-      const headerSlice = lowerBody.slice(0, 1500);
-      dateMatched = tokens.some((tok) => headerSlice.includes(tok));
+
+    if (dateMatched) {
+      const linkDates = new Set<string>();
+      $('a[href*="/buytickets/"]').each((_i, el) => {
+        const href = $(el).attr("href") || "";
+        const code = extractDateCode(href);
+        if (code) linkDates.add(code);
+      });
+
+      if (linkDates.size > 0 && !linkDates.has(expectedDateCode)) {
+        dateMatched = false;
+        fallbackDateFound = [...linkDates][0] || null;
+      }
     }
+  } else if (dq) {
+    const tokens = formatDateTokens(dq);
+    dateMatched = false;
+    $('[aria-selected="true"], [class*="selected"], [class*="active"]').each((_i, el) => {
+      const t = $(el).text().replace(/\s+/g, " ").trim().toLowerCase();
+      if (t && t.length < 40 && tokens.some((tok) => t.includes(tok))) {
+        dateMatched = true;
+        return false;
+      }
+      return undefined;
+    });
   }
 
   const h1Text = $("h1").first().text().trim().toLowerCase();
@@ -163,7 +184,9 @@ export function parseBookMyShowHtml(
   });
 
   const summary = !dateMatched
-    ? `Date "${dateQuery}" not active on page yet`
+    ? fallbackDateFound
+      ? `Date ${expectedDateCode || dateQuery} not open yet (BookMyShow fell back to ${fallbackDateFound})`
+      : `Date "${dateQuery || expectedDateCode}" not active on page yet`
     : venues.length > 0
       ? `Checked ${venues.length} venue(s)`
       : "No showtimes listed yet";
@@ -213,7 +236,8 @@ export class HttpShowChecker implements ShowChecker {
     }
 
     const html = await res.text();
-    return parseBookMyShowHtml(html, targetUrl, dateQuery, durationMs);
+    const resolvedFinalUrl = res.headers.get("zr-final-url") || res.url;
+    return parseBookMyShowHtml(html, targetUrl, dateQuery, durationMs, resolvedFinalUrl);
   }
 
   async close(): Promise<void> {

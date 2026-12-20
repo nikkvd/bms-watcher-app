@@ -85,7 +85,9 @@ export class PlaywrightShowChecker implements ShowChecker {
         )
         .catch(() => undefined);
 
-      const evaluated = await page.evaluate((dateFilter: string) => {
+      const evaluated = await page.evaluate(
+        ({ dateFilter, origUrl }: { dateFilter: string; origUrl: string }) => {
+        const targetUrl = origUrl;
         const TIME_RE = /\b(?:0?[1-9]|1[0-2]):[0-5]\d\s*(?:AM|PM)\b/gi;
         const title = (document.title || "").toLowerCase();
         const bodyText = (document.body?.innerText || "").trim();
@@ -114,22 +116,37 @@ export class PlaywrightShowChecker implements ShowChecker {
 
         let dateMatched = true;
         const dq = (dateFilter || "").trim().toLowerCase();
-        if (dq) {
-          dateMatched = window.location.href.toLowerCase().includes(dq);
-          if (!dateMatched) {
-            const dateEls = document.querySelectorAll(
-              '[aria-selected="true"], [class*="selected"], [class*="active"], [class*="date"]'
-            );
-            for (const el of dateEls) {
-              const t = (el.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
-              if (t && t.length < 40 && t.includes(dq)) {
-                dateMatched = true;
-                break;
-              }
+        const extractCode = (v: string): string | null => {
+          const m = v.match(/\b(20\d{6})\b/);
+          return m ? m[1] : null;
+        };
+        const expectedDateCode = extractCode(dq) || extractCode(targetUrl);
+
+        if (expectedDateCode) {
+          const currentCode = extractCode(window.location.href);
+          if (currentCode && currentCode !== expectedDateCode) {
+            dateMatched = false;
+          } else {
+            const linkDates = new Set<string>();
+            document.querySelectorAll('a[href*="/buytickets/"]').forEach((a) => {
+              const c = extractCode(a.getAttribute("href") || "");
+              if (c) linkDates.add(c);
+            });
+            if (linkDates.size > 0 && !linkDates.has(expectedDateCode)) {
+              dateMatched = false;
             }
           }
-          if (!dateMatched) {
-            dateMatched = lowerBody.slice(0, 1500).includes(dq);
+        } else if (dq) {
+          dateMatched = false;
+          const dateEls = document.querySelectorAll(
+            '[aria-selected="true"], [class*="selected"], [class*="active"]'
+          );
+          for (const el of dateEls) {
+            const t = (el.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+            if (t && t.length < 40 && t.includes(dq)) {
+              dateMatched = true;
+              break;
+            }
           }
         }
 
@@ -205,7 +222,7 @@ export class PlaywrightShowChecker implements ShowChecker {
           dateMatched,
           venues
         };
-      }, dateQuery);
+      }, { dateFilter: dateQuery, origUrl: targetUrl });
 
       const durationMs = Date.now() - started;
 

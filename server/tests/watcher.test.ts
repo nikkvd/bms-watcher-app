@@ -71,6 +71,33 @@ describe("parseBookMyShowHtml", () => {
     assert.equal(parsed.venues[0].theatre, "PVR: Brookefields, Coimbatore");
     assert.deepEqual(parsed.venues[0].showtimes, ["07:00 AM", "10:10 AM"]);
   });
+
+  it("rejects fallback date when BookMyShow serves today's buytickets links for an un-opened future date", () => {
+    const html = `
+      <html>
+        <head>
+          <title>Avengers: Doomsday</title>
+          <link rel="canonical" href="https://in.bookmyshow.com/movies/kozhikode/avengers-doomsday/buytickets/ET00526306/20261225" />
+        </head>
+        <body>
+          <div>MON 21 DEC | FRI 25 DEC</div>
+          <ul>
+            <li data-venue-code="PAXA">
+              <a href="https://in.bookmyshow.com/cinemas/kozhikode/palaxi/buytickets/PAXA/20261221">Palaxi Cinemas</a>
+              <div><span>09:30 AM</span><span>01:00 PM</span></div>
+            </li>
+          </ul>
+        </body>
+      </html>
+    `;
+    const parsed = parseBookMyShowHtml(
+      html,
+      "https://in.bookmyshow.com/movies/kozhikode/avengers-doomsday/buytickets/ET00526306/20261225",
+      "20261225"
+    );
+    assert.equal(parsed.dateMatched, false);
+    assert.match(parsed.summary, /fell back to 20261221/i);
+  });
 });
 
 describe("toHeaderSafe", () => {
