@@ -5,6 +5,20 @@ import type { ShowChecker } from "./checker.js";
 
 const TIME_RE = /\b(?:0?[1-9]|1[0-2]):[0-5]\d\s*(?:AM|PM)\b/gi;
 
+function formatDateTokens(dq: string): string[] {
+  const tokens = [dq];
+  if (/^\d{8}$/.test(dq)) {
+    const monthIdx = Number(dq.slice(4, 6)) - 1;
+    const day = Number(dq.slice(6, 8));
+    const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    if (monthIdx >= 0 && monthIdx < 12) {
+      const m = months[monthIdx];
+      tokens.push(`${day} ${m}`, `${String(day).padStart(2, "0")} ${m}`);
+    }
+  }
+  return tokens;
+}
+
 function buildFetchUrl(targetUrl: string): string {
   const encoded = encodeURIComponent(targetUrl);
   if (config.proxyFetchTemplate) {
@@ -52,12 +66,15 @@ export function parseBookMyShowHtml(
   let dateMatched = true;
   const dq = (dateQuery || "").trim().toLowerCase();
   if (dq) {
-    dateMatched = targetUrl.toLowerCase().includes(dq);
+    const tokens = formatDateTokens(dq);
+    const canonical = ($('link[rel="canonical"]').attr("href") || "").toLowerCase();
+    dateMatched = Boolean(canonical && tokens.some((tok) => canonical.includes(tok)));
+
     if (!dateMatched) {
       $('[aria-selected="true"], [class*="selected"], [class*="active"], [class*="date"]').each(
         (_i, el) => {
           const t = $(el).text().replace(/\s+/g, " ").trim().toLowerCase();
-          if (t && t.length < 40 && t.includes(dq)) {
+          if (t && t.length < 40 && tokens.some((tok) => t.includes(tok))) {
             dateMatched = true;
             return false;
           }
@@ -66,7 +83,8 @@ export function parseBookMyShowHtml(
       );
     }
     if (!dateMatched) {
-      dateMatched = lowerBody.slice(0, 1500).includes(dq);
+      const headerSlice = lowerBody.slice(0, 1500);
+      dateMatched = tokens.some((tok) => headerSlice.includes(tok));
     }
   }
 
